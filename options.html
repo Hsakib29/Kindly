@@ -926,6 +926,31 @@
     </aside>
 
     <main>
+      <div class="card" id="signin-card">
+        <h2>Sign in</h2>
+        <p class="desc">Email code sign-in. Required to use Kindly; your keys stay in this browser.</p>
+        <div id="signin-signed-out">
+          <div class="field">
+            <label for="signin-email">Email</label>
+            <div class="row">
+              <input id="signin-email" type="email" placeholder="you@example.com" autocomplete="email" />
+              <button id="signin-send" class="btn" type="button">Send code</button>
+            </div>
+          </div>
+          <div class="field" id="signin-code-row" hidden>
+            <label for="signin-code">Code from email</label>
+            <div class="row">
+              <input id="signin-code" type="text" placeholder="6-digit code" inputmode="numeric" />
+              <button id="signin-verify" class="btn" type="button">Verify</button>
+            </div>
+          </div>
+        </div>
+        <div id="signin-signed-in" hidden>
+          <p class="desc">Signed in as <strong id="signin-email-show"></strong></p>
+          <div class="row"><button id="signin-out" class="btn ghost" type="button">Sign out</button></div>
+        </div>
+        <p id="signin-status" class="status" role="status"></p>
+      </div>
       <section id="api-key">
         <h1>API key</h1>
         <p class="lead">Your Google Gemini API key. Stored locally in this browser only.</p>

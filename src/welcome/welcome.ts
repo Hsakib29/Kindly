@@ -1,166 +1,185 @@
-// First-run wizard (P7.7): API key → style → live demo → done.
-
-import { PRODUCT_NAME, TAGLINE } from '../shared/brand';
-import { setKey, setSettings, getSettings } from '../shared/storage';
-import { TONE_IDS, type ExtensionResponse, type ToneId } from '../shared/messages';
+import { getSettings, setSettings, getStoredKey, setKey } from '../shared/storage';
+import { applyColorTheme, resolveTheme } from '../shared/theme';
 import { sendRequest } from '../shared/client';
-import { resolveTheme, patternActive, applyColorTheme } from '../shared/theme';
-import { patternBackgroundImage, PATTERN_BACKGROUND_SIZE } from '../shared/pattern';
+import type { ExtensionResponse, Settings } from '../shared/messages';
+import { getSession, requestCode, verifyCode, signOut, ensureAccess } from '../background/auth';
+import { initialWelcomeStep } from './route';
 
-void getSettings().then((st) => {
-  const mode = resolveTheme(st.theme ?? 'auto');
-  document.documentElement.dataset.theme = mode;
-  applyColorTheme(document.documentElement, st.colorTheme, mode);
-  if (patternActive(st.colorTheme, st.patternStrength)) {
-    document.body.style.backgroundImage = patternBackgroundImage(mode, st.patternStrength ?? 0);
-    document.body.style.backgroundSize = PATTERN_BACKGROUND_SIZE;
-    document.body.style.backgroundRepeat = 'repeat';
-  }
-});
-document.getElementById('app-title')!.textContent = PRODUCT_NAME;
-document.getElementById('tagline')!.textContent = TAGLINE;
-
-const steps = [1, 2, 3].map(
-  (n) => document.querySelector(`.step-dot[data-step="${n}"]`) as HTMLElement,
-);
-function showStep(n: number) {
-  for (const s of [1, 2, 3]) {
-    document.getElementById(`step-${s}`)!.classList.toggle('hidden', s !== n);
-    steps[s - 1].classList.toggle('on', s <= n);
-  }
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el;
 }
 
-// ---- Step 1: key ----
-const keyInput = document.getElementById('api-key') as HTMLInputElement;
-const keyStatus = document.getElementById('key-status') as HTMLElement;
-const verifyBtn = document.getElementById('verify') as HTMLButtonElement;
+const taglineEl = document.getElementById('tagline') as HTMLElement;
+const keyInput = $('api-key') as HTMLInputElement;
+const verifyBtn = $('verify') as HTMLButtonElement;
+const keyStatus = $('key-status') as HTMLElement;
+const toggleBtn = $('toggle-key') as HTMLButtonElement;
+const finishBtn = $('finish') as HTMLButtonElement;
+const openSettingsBtn = $('open-settings') as HTMLButtonElement;
+const finishTip = $('finish-tip') as HTMLElement;
 
-// Show/Hide toggle for the API key field.
-const keyToggle = document.getElementById('key-toggle') as HTMLButtonElement;
-keyToggle.addEventListener('click', () => {
-  const show = keyInput.type === 'password';
-  keyInput.type = show ? 'text' : 'password';
-  keyToggle.textContent = show ? 'Hide' : 'Show';
+const signinEmail = $('signin-email') as HTMLInputElement;
+const signinCode = $('signin-code') as HTMLInputElement;
+const signinSend = $('signin-send') as HTMLButtonElement;
+const signinVerify = $('signin-verify') as HTMLButtonElement;
+const signinOut = $('signin-out') as HTMLButtonElement;
+const signinStatus = $('signin-status') as HTMLElement;
+const signinCodeRow = $('signin-code-row') as HTMLElement;
+const signinOutEl = $('signin-signed-out') as HTMLElement;
+const signinInEl = $('signin-signed-in') as HTMLElement;
+const signinEmailShow = $('signin-email-show') as HTMLElement;
+const toKeyBtn = $('to-key') as HTMLButtonElement;
+const keyLockedNote = $('key-locked-note') as HTMLElement;
+const steps = document.querySelectorAll<HTMLElement>('.step-dot');
+
+function showStep(n: 1 | 2 | 3) {
+  for (const s of [1, 2, 3] as const) {
+    $(`step-${s}`).classList.toggle('hidden', s !== n);
+  }
+  steps.forEach((d) => d.classList.toggle('on', Number(d.dataset.step) <= n));
+}
+
+function setStatus(el: HTMLElement, msg: string, cls: 'ok' | 'err' | '') {
+  el.textContent = msg;
+  el.className = `status${cls ? ` ${cls}` : ''}`;
+}
+
+function setKeyLocked(locked: boolean) {
+  keyInput.disabled = locked;
+  verifyBtn.disabled = locked;
+  keyLockedNote.classList.toggle('hidden', !locked);
+}
+
+function renderSignin(session: { email: string } | null) {
+  signinOutEl.classList.toggle('hidden', !!session);
+  signinInEl.classList.toggle('hidden', !session);
+  toKeyBtn.classList.toggle('hidden', !session);
+  if (session) signinEmailShow.textContent = session.email;
+  setKeyLocked(!session);
+}
+
+async function refreshSigninState() {
+  const session = await getSession();
+  renderSignin(session);
+  const access = session ? await ensureAccess() : null;
+  if (access?.revoked) {
+    setStatus(signinStatus, 'Your access to Kindly has been turned off.', 'err');
+  }
+  return session;
+}
+
+signinSend.addEventListener('click', async () => {
+  const email = signinEmail.value.trim();
+  if (!email) {
+    setStatus(signinStatus, 'Enter your email first.', 'err');
+    return;
+  }
+  signinSend.disabled = true;
+  setStatus(signinStatus, 'Sending code…', '');
+  const res = await requestCode(email);
+  signinSend.disabled = false;
+  if (res.ok) {
+    signinCodeRow.classList.remove('hidden');
+    setStatus(signinStatus, 'Code sent — check your email.', 'ok');
+    signinCode.focus();
+  } else {
+    setStatus(signinStatus, res.error ?? 'Could not send code.', 'err');
+  }
 });
 
-// Step navigation: skip forward, back between steps.
-document.getElementById('skip-1')!.addEventListener('click', () => showStep(2));
-document.getElementById('back-2')!.addEventListener('click', () => showStep(1));
-document.getElementById('back-3')!.addEventListener('click', () => showStep(2));
+signinVerify.addEventListener('click', async () => {
+  const token = signinCode.value.trim();
+  if (!token) {
+    setStatus(signinStatus, 'Enter the code from your email.', 'err');
+    return;
+  }
+  signinVerify.disabled = true;
+  setStatus(signinStatus, 'Verifying…', '');
+  const res = await verifyCode(signinEmail.value.trim(), token);
+  signinVerify.disabled = false;
+  if (res.ok) {
+    setStatus(signinStatus, 'Signed in.', 'ok');
+    await refreshSigninState();
+    showStep(2);
+    keyInput.focus();
+  } else {
+    setStatus(signinStatus, res.error ?? 'Verification failed.', 'err');
+  }
+});
+
+signinOut.addEventListener('click', async () => {
+  await signOut();
+  signinCode.value = '';
+  signinCodeRow.classList.add('hidden');
+  setStatus(signinStatus, 'Signed out.', '');
+  await refreshSigninState();
+});
+
+toKeyBtn.addEventListener('click', () => showStep(2));
+
+toggleBtn.addEventListener('click', () => {
+  keyInput.type = keyInput.type === 'password' ? 'text' : 'password';
+  toggleBtn.textContent = keyInput.type === 'password' ? 'Show' : 'Hide';
+});
 
 verifyBtn.addEventListener('click', async () => {
   const key = keyInput.value.trim();
   if (!key) {
-    keyStatus.textContent = 'Paste your API key first.';
-    keyStatus.className = 'status err';
+    setStatus(keyStatus, 'Enter your API key.', 'err');
     return;
   }
   verifyBtn.disabled = true;
-  keyStatus.textContent = 'Checking…';
-  keyStatus.className = 'status';
-  const res = (await sendRequest<ExtensionResponse>({
-    type: 'VERIFY_KEY',
-    key,
-  })) as
-    | Extract<ExtensionResponse, { type: 'VERIFY_KEY_RESULT' }>
-    | Extract<ExtensionResponse, { type: 'ERROR' }>;
+  setStatus(keyStatus, 'Verifying…', '');
+  const res = await sendRequest<ExtensionResponse>({ type: 'VERIFY_KEY', key });
   verifyBtn.disabled = false;
   if (res.type === 'VERIFY_KEY_RESULT' && res.ok) {
     await setKey(key);
-    keyStatus.textContent = 'Key verified.';
-    keyStatus.className = 'status ok';
-    setTimeout(() => showStep(2), 500);
-  } else if (res.type === 'ERROR') {
-    keyStatus.textContent = res.error.message;
-    keyStatus.className = 'status err';
+    setStatus(keyStatus, `Connected — ${res.modelCount ?? ''} models available.`, 'ok');
+    showStep(3);
+    finishTip.classList.remove('hidden');
   } else {
-    keyStatus.textContent = 'Verification failed.';
-    keyStatus.className = 'status err';
+    const msg =
+      res.type === 'VERIFY_KEY_RESULT' && !res.ok
+        ? (res.error?.message ?? 'Invalid key.')
+        : 'Verification failed.';
+    setStatus(keyStatus, msg, 'err');
   }
 });
 
-// ---- Step 2: style ----
-const tonePick = document.getElementById('tone-pick') as HTMLElement;
-let chosenTone: ToneId = 'professional';
-const TONE_LABELS: Record<ToneId, string> = {
-  professional: 'Professional',
-  warm: 'Warm',
-  short: 'Short',
-  direct: 'Direct',
-  empathetic: 'Empathetic',
-  friendly: 'Friendly',
-  grammar: 'Grammar only',
-};
-for (const t of TONE_IDS) {
-  const label = document.createElement('label');
-  label.innerHTML = `<input type="radio" name="tone" value="${t}" ${t === chosenTone ? 'checked' : ''}/> ${TONE_LABELS[t]}`;
-  label.querySelector('input')!.addEventListener('change', () => {
-    chosenTone = t as ToneId;
-  });
-  tonePick.appendChild(label);
+finishBtn.addEventListener('click', async () => {
+  const current = await getSettings();
+  await setSettings({ ...current, onboarded: true } as Partial<Settings>);
+  window.close();
+});
+
+openSettingsBtn.addEventListener('click', () => {
+  void chrome.runtime.openOptionsPage();
+  window.close();
+});
+
+async function init() {
+  const settings = await getSettings();
+  applyColorTheme(
+    document.documentElement,
+    settings.colorTheme,
+    resolveTheme(settings.theme ?? 'auto'),
+  );
+  const session = await refreshSigninState();
+  const hasKey = !!(await getStoredKey());
+  const step = initialWelcomeStep(!!session, hasKey);
+  if (step === 1) {
+    taglineEl.textContent = 'Sign in to get started';
+    showStep(1);
+  } else if (step === 2) {
+    taglineEl.textContent = 'Almost there — connect Gemini';
+    showStep(2);
+  } else {
+    taglineEl.textContent = "You're already set up";
+    showStep(3);
+    finishTip.classList.remove('hidden');
+  }
 }
 
-document.getElementById('style-next')!.addEventListener('click', async () => {
-  const bv = {
-    companyName:
-      (document.getElementById('bv-company') as HTMLInputElement).value.trim() || undefined,
-    greeting:
-      (document.getElementById('bv-greeting') as HTMLInputElement).value.trim() || undefined,
-    closing: (document.getElementById('bv-closing') as HTMLInputElement).value.trim() || undefined,
-  };
-  const settings = await getSettings();
-  await setSettings({ brandVoice: { ...settings.brandVoice, ...bv } });
-  // Tone is per-rewrite in the panel; the demo already used the pick.
-  showStep(3);
-});
-
-// ---- Step 3: demo ----
-const demoText = document.getElementById('demo-text') as HTMLTextAreaElement;
-const demoOut = document.getElementById('demo-out') as HTMLElement;
-const demoStatus = document.getElementById('demo-status') as HTMLElement;
-const demoGo = document.getElementById('demo-go') as HTMLButtonElement;
-
-demoGo.addEventListener('click', async () => {
-  const text = demoText.value.trim();
-  if (!text) return;
-  demoGo.disabled = true;
-  demoOut.innerHTML = '';
-  demoStatus.textContent = 'Rewriting…';
-  demoStatus.className = 'status';
-  const res = (await sendRequest<ExtensionResponse>({
-    type: 'REWRITE',
-    requestId: crypto.randomUUID(),
-    text,
-    tone: chosenTone,
-  })) as
-    | Extract<ExtensionResponse, { type: 'REWRITE_RESULT' }>
-    | Extract<ExtensionResponse, { type: 'ERROR' }>;
-  demoGo.disabled = false;
-  if (res.type === 'REWRITE_RESULT' && res.variants) {
-    demoStatus.textContent = '';
-    for (const v of res.variants) {
-      const card = document.createElement('div');
-      card.className = 'variant';
-      card.innerHTML = `<div class="vlabel"></div><div></div>`;
-      (card.querySelector('.vlabel') as HTMLElement).textContent = v.label;
-      (card.querySelector('div + div') as HTMLElement).textContent = v.text;
-      demoOut.appendChild(card);
-    }
-  } else if (res.type === 'ERROR') {
-    demoStatus.textContent = res.error.message;
-    demoStatus.className = 'status err';
-  } else {
-    demoStatus.textContent = 'Rewrite failed.';
-    demoStatus.className = 'status err';
-  }
-});
-
-// ---- Finish ----
-document.getElementById('finish')!.addEventListener('click', async () => {
-  await chrome.storage.local.set({ onboarded: true });
-  document.getElementById('finish-tip')!.classList.remove('hidden');
-  (document.getElementById('finish') as HTMLButtonElement).disabled = true;
-});
-document.getElementById('open-settings')!.addEventListener('click', () => {
-  void chrome.runtime.openOptionsPage();
-});
+void init();

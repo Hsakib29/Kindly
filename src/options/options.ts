@@ -13,6 +13,7 @@ import {
 } from '../shared/storage';
 import { encryptSecret } from '../shared/crypto';
 import type { ExtensionResponse } from '../shared/messages';
+import { requestCode, verifyCode, signOut, getSession, ensureAccess } from '../background/auth';
 
 type VerifyResult = Extract<ExtensionResponse, { type: 'VERIFY_KEY_RESULT' }>;
 
@@ -761,3 +762,91 @@ chrome.storage.onChanged.addListener((changes) => {
 });
 
 void initTheme();
+
+// ---------- Sign-in (Supabase email code) ----------
+
+const signinEmail = document.getElementById('signin-email') as HTMLInputElement;
+const signinCode = document.getElementById('signin-code') as HTMLInputElement;
+const signinSend = document.getElementById('signin-send') as HTMLButtonElement;
+const signinVerify = document.getElementById('signin-verify') as HTMLButtonElement;
+const signinOut = document.getElementById('signin-out') as HTMLButtonElement;
+const signinStatus = document.getElementById('signin-status') as HTMLElement;
+const signinOutEl = document.getElementById('signin-signed-out') as HTMLElement;
+const signinInEl = document.getElementById('signin-signed-in') as HTMLElement;
+const signinEmailShow = document.getElementById('signin-email-show') as HTMLElement;
+const signinCodeRow = document.getElementById('signin-code-row') as HTMLElement;
+
+function renderSignin(session: { email: string } | null) {
+  signinOutEl.hidden = !!session;
+  signinInEl.hidden = !session;
+  if (session) signinEmailShow.textContent = session.email;
+}
+
+async function initSignin() {
+  const session = await getSession();
+  renderSignin(session);
+  if (session) {
+    const access = await ensureAccess();
+    if (access?.revoked) {
+      signinStatus.textContent = 'Your access to Kindly has been turned off.';
+      signinStatus.className = 'status err';
+    }
+  }
+}
+
+signinSend.addEventListener('click', async () => {
+  const email = signinEmail.value.trim();
+  if (!email) {
+    signinStatus.textContent = 'Enter your email first.';
+    signinStatus.className = 'status err';
+    return;
+  }
+  signinSend.disabled = true;
+  signinStatus.textContent = 'Sending code…';
+  signinStatus.className = 'status';
+  const res = await requestCode(email);
+  signinSend.disabled = false;
+  if (res.ok) {
+    signinCodeRow.hidden = false;
+    signinStatus.textContent = 'Code sent — check your email.';
+    signinStatus.className = 'status ok';
+    signinCode.focus();
+  } else {
+    signinStatus.textContent = res.error ?? 'Could not send code.';
+    signinStatus.className = 'status err';
+  }
+});
+
+signinVerify.addEventListener('click', async () => {
+  const email = signinEmail.value.trim();
+  const token = signinCode.value.trim();
+  if (!token) {
+    signinStatus.textContent = 'Enter the code from your email.';
+    signinStatus.className = 'status err';
+    return;
+  }
+  signinVerify.disabled = true;
+  signinStatus.textContent = 'Verifying…';
+  signinStatus.className = 'status';
+  const res = await verifyCode(email, token);
+  signinVerify.disabled = false;
+  if (res.ok) {
+    signinStatus.textContent = 'Signed in.';
+    signinStatus.className = 'status ok';
+    renderSignin(await getSession());
+  } else {
+    signinStatus.textContent = res.error ?? 'Verification failed.';
+    signinStatus.className = 'status err';
+  }
+});
+
+signinOut.addEventListener('click', async () => {
+  await signOut();
+  signinCode.value = '';
+  signinCodeRow.hidden = true;
+  signinStatus.textContent = 'Signed out.';
+  signinStatus.className = 'status';
+  renderSignin(null);
+});
+
+void initSignin();

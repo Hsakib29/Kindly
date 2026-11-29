@@ -33,7 +33,10 @@ export type ErrorCode =
   | 'TIMEOUT'
   | 'KEY_LOCKED'
   | 'SITE_BLOCKED'
-  | 'NOT_ALLOWED';
+  | 'NOT_ALLOWED'
+  | 'NOT_SIGNED_IN'
+  | 'ACCESS_REVOKED'
+  | 'CANNOT_VERIFY_ACCESS';
 
 export interface ApiError {
   code: ErrorCode;
@@ -109,7 +112,8 @@ export type ExtensionRequest =
   | { type: 'LOCK_KEY' }
   | { type: 'GET_SETTINGS' }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
-  | { type: 'OPEN_OPTIONS' };
+  | { type: 'OPEN_OPTIONS' }
+  | { type: 'OPEN_WELCOME' };
 
 // ---- Responses (sent back to the requester) ----
 

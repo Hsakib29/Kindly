@@ -7,6 +7,7 @@ import { resolveTheme } from '../shared/theme';
 import { patternBackgroundImage, PATTERN_BACKGROUND_SIZE } from '../shared/pattern';
 import { patternActive, applyColorTheme } from '../shared/theme';
 import { normalizeHost } from '../shared/siteMatch';
+import { getSession } from '../background/auth';
 
 const titleEl = document.getElementById('app-title') as HTMLElement;
 const toggleEl = document.getElementById('site-toggle') as HTMLInputElement;
@@ -22,12 +23,18 @@ optionsLink.addEventListener('click', (e) => {
   void chrome.runtime.openOptionsPage();
 });
 
+const signinBtn = document.getElementById('signin-open') as HTMLButtonElement;
+signinBtn.addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html?step=1') });
+});
+
 async function activeTabId(): Promise<number | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab?.id;
 }
 
 async function main() {
+  signinBtn.hidden = !!(await getSession());
   const settings = await getSettings();
   const mode = resolveTheme(settings.theme ?? 'auto');
   document.documentElement.dataset.theme = mode;

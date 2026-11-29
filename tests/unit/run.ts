@@ -993,6 +993,165 @@ test('theme: patternActive requires rhododendron and strength > 0', () => {
   assert.equal(patternActive(undefined, 22), false);
 });
 
+// ---------- auth.ts (Supabase OTP + access gate) ----------
+
+import {
+  requestCode,
+  verifyCode,
+  signOut,
+  accessGateError,
+} from '../../src/background/auth';
+
+function mockChromeStorage() {
+  const store: Record<string, unknown> = {};
+  (globalThis as { chrome?: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async (k: string | string[]) => {
+          const keys = Array.isArray(k) ? k : [k];
+          const out: Record<string, unknown> = {};
+          for (const key of keys) if (key in store) out[key] = store[key];
+          return out;
+        },
+        set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
+        remove: async (keys: string | string[]) => {
+          for (const k of Array.isArray(keys) ? keys : [keys]) delete store[k];
+        },
+      },
+    },
+  };
+  return store;
+}
+
+function mockFetchSeq(handlers: Array<(url: string, init?: RequestInit) => Response | Promise<Response>>) {
+  const orig = globalThis.fetch;
+  let i = 0;
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const h = handlers[Math.min(i++, handlers.length - 1)];
+    return h(String(url), init);
+  }) as typeof fetch;
+  return () => {
+    globalThis.fetch = orig;
+  };
+}
+
+test('auth: requestCode posts email + create_user to /otp', async () => {
+  mockChromeStorage();
+  let seen: { url: string; body: unknown } | null = null;
+  const restore = mockFetchSeq([
+    (url, init) => {
+      seen = { url, body: JSON.parse(String(init?.body)) };
+      return new Response('{}', { status: 200 });
+    },
+  ]);
+  const res = await requestCode('a@b.com');
+  restore();
+  assert.equal(res.ok, true);
+  assert.ok(seen!.url.endsWith('/auth/v1/otp'));
+  assert.deepEqual(seen!.body, { email: 'a@b.com', create_user: true });
+});
+
+test('auth: verifyCode stores session under kindlySession', async () => {
+  const store = mockChromeStorage();
+  const restore = mockFetchSeq([
+    () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'at',
+          refresh_token: 'rt',
+          expires_in: 3600,
+          user: { id: 'u1', email: 'a@b.com' },
+        }),
+        { status: 200 },
+      ),
+  ]);
+  const res = await verifyCode('a@b.com', '123456');
+  restore();
+  assert.equal(res.ok, true);
+  const s = store['kindlySession'] as { access_token: string; user_id: string };
+  assert.equal(s.access_token, 'at');
+  assert.equal(s.user_id, 'u1');
+});
+
+test('auth: gate blocks signed-out users', async () => {
+  mockChromeStorage();
+  const err = await accessGateError();
+  assert.equal(err?.code, 'NOT_SIGNED_IN');
+});
+
+test('auth: gate returns ACCESS_REVOKED for revoked user', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const restore = mockFetchSeq([() => new Response('[{"revoked":true}]', { status: 200 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err?.code, 'ACCESS_REVOKED');
+});
+
+test('auth: gate allows active user and caches verdict', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const restore = mockFetchSeq([() => new Response('[{"revoked":false}]', { status: 200 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err, null);
+  assert.equal((store['kindlyAccess'] as { revoked: boolean }).revoked, false);
+});
+
+test('auth: stale cache + failed check -> CANNOT_VERIFY_ACCESS', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  store['kindlyAccess'] = { revoked: false, checkedAt: Date.now() - 25 * 3600_000 };
+  const restore = mockFetchSeq([() => new Response('err', { status: 500 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err?.code, 'CANNOT_VERIFY_ACCESS');
+});
+
+test('auth: signOut clears session and access cache', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = { access_token: 'a' };
+  store['kindlyAccess'] = { revoked: false, checkedAt: 1 };
+  await signOut();
+  assert.equal(store['kindlySession'], undefined);
+  assert.equal(store['kindlyAccess'], undefined);
+});
+
+// ---------- welcome routing ----------
+
+import { initialWelcomeStep } from '../../src/welcome/route';
+
+test('welcome: signed out routes to step 1 (sign in)', () => {
+  assert.equal(initialWelcomeStep(false, false), 1);
+  assert.equal(initialWelcomeStep(false, true), 1);
+});
+
+test('welcome: signed in without key routes to step 2 (connect Gemini)', () => {
+  assert.equal(initialWelcomeStep(true, false), 2);
+});
+
+test('welcome: signed in with key skips to step 3 (done)', () => {
+  assert.equal(initialWelcomeStep(true, true), 3);
+});
+
 await Promise.all(pending);
 console.log('RESULT: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

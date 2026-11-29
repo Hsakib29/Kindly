@@ -463,6 +463,21 @@ function showRequestError(error: ApiError) {
     case 'TIMEOUT':
       panel.showError({ code: error.code, message: 'Request timed out — try again.' }, [retry]);
       break;
+    case 'NOT_SIGNED_IN':
+      panel.showError(
+        { code: error.code, message: detail },
+        [
+          {
+            label: 'Sign in',
+            onClick: () => void sendRequest<ExtensionResponse>({ type: 'OPEN_WELCOME' }),
+          },
+        ],
+      );
+      break;
+    case 'ACCESS_REVOKED':
+    case 'CANNOT_VERIFY_ACCESS':
+      panel.showError({ code: error.code, message: detail });
+      break;
     case 'KEY_LOCKED':
     case 'SITE_BLOCKED':
       panel.showError({ code: error.code, message: detail });

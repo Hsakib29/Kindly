@@ -18,6 +18,7 @@ import {
 } from '../shared/crypto';
 import { ROLE_LABELS, TASK_SYSTEM_PROMPT, buildTaskPrompt } from '../shared/prompts';
 import type { ApiError, ExtensionRequest, ExtensionResponse } from '../shared/messages';
+import { accessGateError, recheckAccessOnStart } from './auth';
 import {
   debugEnabled,
   debugGroup,
@@ -274,6 +275,10 @@ async function handle(
       await chrome.runtime.openOptionsPage();
       return { type: 'PONG' };
 
+    case 'OPEN_WELCOME':
+      await chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html?step=1') });
+      return { type: 'PONG' };
+
     case 'CANCEL':
       pendingRequests.get(request.requestId)?.abort();
       return { type: 'PONG' };
@@ -337,6 +342,15 @@ async function handle(
       // arriving during resolveApiKey/getSettings is never dropped.
       const controller = new AbortController();
       pendingRequests.set(request.requestId, controller);
+      const gateErr = await accessGateError();
+      if (gateErr) {
+        pendingRequests.delete(request.requestId);
+        return {
+          type: 'ERROR',
+          requestId: request.requestId,
+          error: gateErr,
+        } satisfies ExtensionResponse;
+      }
       const cancelled = () =>
         ({
           type: 'ERROR',
@@ -474,6 +488,15 @@ async function handle(
     case 'WRITE': {
       const controller = new AbortController();
       pendingRequests.set(request.requestId, controller);
+      const gateErr = await accessGateError();
+      if (gateErr) {
+        pendingRequests.delete(request.requestId);
+        return {
+          type: 'ERROR',
+          requestId: request.requestId,
+          error: gateErr,
+        } satisfies ExtensionResponse;
+      }
       const cancelled = () =>
         ({
           type: 'ERROR',
@@ -673,6 +696,9 @@ chrome.runtime.onMessage.addListener((message: ExtensionRequest, sender, sendRes
     );
   return true; // async response
 });
+
+// Re-check sign-in access once when the service worker starts.
+recheckAccessOnStart();
 
 // First-run onboarding (P7.7): open the wizard on install.
 chrome.runtime.onInstalled.addListener((details) => {
