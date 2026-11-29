@@ -3,16 +3,24 @@
   "name": "{{STORE_TITLE}}",
   "version": "0.1.2",
   "description": "{{TAGLINE}}",
-  "permissions": ["storage"],
-  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
   "background": {
     "service_worker": "background/service-worker.js",
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content/content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": true
     }
@@ -33,5 +41,6 @@
       "128": "icons/icon-128.png"
     },
     "default_popup": "popup.html"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqn1OyYQInE+Mff+X3/xELfl8pcad14hNT6GMi7/lZjFoMP0Xo5ohxDnQjore88aPMMr4PFz+CkDBoApGHjFszt9cpjAiGD6mleHVs9sAL9Ir/r3WDAbH6EPNvXb3ymHXhXYZkktQCIIQ85AznFzSWNmBtCin6/U7Znp3fI5aBRe8d/a5bMY/CROBqpk6ucMlD2tiX3ghKzqYKColzfNinNASXuxFpJzYjCuPPhXhHyO5e2DDFMh9BzIAzWZhHABZH+9b0u1Hy4/xJsLfUNSvyd3J0nKvVcwV33EvvzIjnUBj4SKXA6TlntGpoevm3jWUlHQv96b9/5cZAVrw5qjp0QIDAQAB"
 }

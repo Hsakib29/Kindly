@@ -9,3 +9,5 @@ key.txt
 *.pem
 tests/*/.build/
 *.zip
+*.pem
+kindly-dev.*
