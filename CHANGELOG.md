@@ -3,6 +3,31 @@
 All notable changes to Kindly are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- Pinned extension ID via a manifest `key` field, so the extension keeps
+  its storage across reloads.
+- Email sign-in with a one-time code (Supabase), required before rewrite
+  and write.
+- Access check with revocation: signed-in users whose access is revoked
+  are blocked with a clear message.
+- Encrypted settings backup export and import (Options → Advanced →
+  Backup), protected by a user-chosen passphrase.
+- Privacy policy and store listing updated for sign-in, backup, and
+  masking.
+- Sensitive-data masking extended to email addresses, phone numbers,
+  API keys and tokens, and credential patterns.
+
+### Upgrading from 0.1.2
+
+The extension ID changes in this version, so Chrome treats it as a new
+extension: your saved Gemini key will not carry over and must be
+re-entered once after installing. Sign-in is now required. Future
+updates can be installed by replacing the extension's files and
+reloading on `chrome://extensions`, without removing the extension.
+
 ## [0.1.2] - 2026-11-28
 
 ### Changed
