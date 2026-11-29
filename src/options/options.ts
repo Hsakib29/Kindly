@@ -11,8 +11,9 @@ import {
   setSettings,
   setStoredKey,
 } from '../shared/storage';
-import { encryptSecret } from '../shared/crypto';
-import type { ExtensionResponse } from '../shared/messages';
+import { encryptSecret, decryptSecret } from '../shared/crypto';
+import { buildBackup, parseBackup, backupKeyPlain } from '../shared/backup';
+import type { ExtensionResponse, Settings } from '../shared/messages';
 import { requestCode, verifyCode, signOut, getSession, ensureAccess } from '../background/auth';
 
 type VerifyResult = Extract<ExtensionResponse, { type: 'VERIFY_KEY_RESULT' }>;
@@ -850,3 +851,118 @@ signinOut.addEventListener('click', async () => {
 });
 
 void initSignin();
+
+// ---------- Encrypted backup ----------
+
+const bPass1 = document.getElementById('backup-pass1') as HTMLInputElement;
+const bPass2 = document.getElementById('backup-pass2') as HTMLInputElement;
+const bReplies = document.getElementById('backup-replies') as HTMLInputElement;
+const bExport = document.getElementById('backup-export') as HTMLButtonElement;
+const bFile = document.getElementById('backup-file') as HTMLInputElement;
+const bImportPass = document.getElementById('backup-import-pass') as HTMLInputElement;
+const bImport = document.getElementById('backup-import') as HTMLButtonElement;
+const bStatus = document.getElementById('backup-status') as HTMLElement;
+
+function bstatus(msg: string, cls: 'ok' | 'err' | '') {
+  bStatus.textContent = msg;
+  bStatus.className = `status${cls ? ` ${cls}` : ''}`;
+}
+
+bExport.addEventListener('click', async () => {
+  const p1 = bPass1.value;
+  const p2 = bPass2.value;
+  if (p1.length < 12) {
+    bstatus('Passphrase must be at least 12 characters.', 'err');
+    return;
+  }
+  if (p1 !== p2) {
+    bstatus('Passphrases do not match.', 'err');
+    return;
+  }
+  const stored = await getStoredKey();
+  if (!stored) {
+    bstatus('No API key saved — nothing to back up.', 'err');
+    return;
+  }
+  let keyPlain: string;
+  if (isEncryptedKey(stored)) {
+    const devicePass = window.prompt('Enter this device\u2019s key passphrase to decrypt the key for backup:');
+    if (!devicePass) {
+      bstatus('Backup cancelled.', '');
+      return;
+    }
+    try {
+      keyPlain = await decryptSecret(stored, devicePass);
+    } catch {
+      bstatus('Could not decrypt the key — wrong passphrase?', 'err');
+      return;
+    }
+  } else {
+    keyPlain = stored;
+  }
+  const settings = await getSettings();
+  const json = await buildBackup({
+    settings,
+    apiKeyPlain: keyPlain,
+    passphrase: p1,
+    includeReplies: bReplies.checked,
+  });
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `kindly-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  bPass1.value = bPass2.value = '';
+  bstatus('Backup saved.', 'ok');
+});
+
+bImport.addEventListener('click', async () => {
+  const file = bFile.files?.[0];
+  const pass = bImportPass.value;
+  if (!file) {
+    bstatus('Choose a backup file first.', 'err');
+    return;
+  }
+  if (pass.length < 1) {
+    bstatus('Enter the backup passphrase.', 'err');
+    return;
+  }
+  let backup;
+  try {
+    backup = parseBackup(await file.text());
+  } catch (e) {
+    bstatus(e instanceof Error ? e.message : 'Invalid backup file.', 'err');
+    return;
+  }
+  let keyPlain: string;
+  try {
+    keyPlain = await backupKeyPlain(backup.apiKey, pass);
+  } catch {
+    bstatus('Wrong passphrase or corrupt backup — nothing was changed.', 'err');
+    return;
+  }
+  const encryptHere = window.confirm(
+    'Encrypt the restored key on this device with a passphrase?\n\nOK = yes (you will be asked for a passphrase)\nCancel = store it unencrypted',
+  );
+  if (encryptHere) {
+    const devicePass = window.prompt('Choose a device passphrase (12+ characters):');
+    if (!devicePass || devicePass.length < 12) {
+      bstatus('Restore cancelled — key passphrase too short.', 'err');
+      return;
+    }
+    await setStoredKey(await encryptSecret(keyPlain, devicePass));
+  } else {
+    await setStoredKey(keyPlain);
+  }
+  const { savedReplies, ...restSettings } = backup.settings;
+  const current = await getSettings();
+  await setSettings({
+    ...restSettings,
+    savedReplies: Array.isArray(savedReplies) ? savedReplies : current.savedReplies,
+  } as Partial<Settings>);
+  const session = await getSession();
+  bstatus(session ? 'Restore complete.' : 'Restore complete. Sign in to continue.', 'ok');
+  bImportPass.value = '';
+});

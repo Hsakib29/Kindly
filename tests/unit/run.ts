@@ -1152,6 +1152,75 @@ test('welcome: signed in with key skips to step 3 (done)', () => {
   assert.equal(initialWelcomeStep(true, true), 3);
 });
 
+// ---------- backup.ts (encrypted settings backup) ----------
+
+import { buildBackup, parseBackup, backupKeyPlain } from '../../src/shared/backup';
+import { decryptSecret } from '../../src/shared/crypto';
+import { SETTINGS_DEFAULTS } from '../../src/shared/messages';
+
+const BACKUP_SETTINGS = { ...SETTINGS_DEFAULTS, customTones: [{ id: 't1', label: 'Warm', prompt: 'be warm' }], savedReplies: [{ id: 'r1', text: 'secret reply' }] } as never;
+
+test('backup: export -> import round-trips the key with right passphrase', async () => {
+  const json = await buildBackup({
+    settings: BACKUP_SETTINGS as never,
+    apiKeyPlain: 'AIza-test-key-123',
+    passphrase: 'correct horse battery',
+    includeReplies: false,
+  });
+  const file = parseBackup(json);
+  const plain = await backupKeyPlain(file.apiKey, 'correct horse battery');
+  assert.equal(plain, 'AIza-test-key-123');
+});
+
+test('backup: wrong passphrase fails', async () => {
+  const json = await buildBackup({
+    settings: BACKUP_SETTINGS as never,
+    apiKeyPlain: 'AIza-test-key-123',
+    passphrase: 'correct horse battery',
+    includeReplies: false,
+  });
+  const file = parseBackup(json);
+  let threw = false;
+  try {
+    await backupKeyPlain(file.apiKey, 'wrong passphrase!');
+  } catch {
+    threw = true;
+  }
+  assert.equal(threw, true);
+});
+
+test('backup: file never contains tokens or plaintext key', async () => {
+  const json = await buildBackup({
+    settings: BACKUP_SETTINGS as never,
+    apiKeyPlain: 'AIza-SUPER-SECRET-KEY',
+    passphrase: 'correct horse battery',
+    includeReplies: false,
+  });
+  assert.ok(!json.includes('AIza-SUPER-SECRET-KEY'));
+  assert.ok(!json.includes('access_token'));
+  assert.ok(!json.includes('refresh_token'));
+  assert.ok(!json.includes('saved reply') || json.includes('savedReplies') === false);
+  const file = parseBackup(json);
+  assert.equal(file.settings.savedReplies, undefined);
+});
+
+test('backup: includeReplies keeps saved replies', async () => {
+  const json = await buildBackup({
+    settings: BACKUP_SETTINGS as never,
+    apiKeyPlain: 'k',
+    passphrase: 'correct horse battery',
+    includeReplies: true,
+  });
+  const file = parseBackup(json);
+  assert.equal((file.settings.savedReplies as unknown[]).length, 1);
+});
+
+test('backup: rejects wrong format or version', () => {
+  assert.throws(() => parseBackup('{"format":"other","version":1}'), /not a kindly/i);
+  assert.throws(() => parseBackup('{"format":"kindly-backup","version":2}'), /not a kindly/i);
+  assert.throws(() => parseBackup('not json'), /json/i);
+});
+
 await Promise.all(pending);
 console.log('RESULT: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
