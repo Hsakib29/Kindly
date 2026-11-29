@@ -40,19 +40,29 @@ for wording that must stay exact.
   a passphrase.
 - Keyboard-first: Alt+R opens, Ctrl+Enter applies, Esc closes.
 
-**Privacy-first:** no account, no server, no analytics. Text goes only
-from your browser to Google's Gemini API when you ask for a rewrite.
-Everything else stays on your device.
+**Privacy-first:** sign in with your email (a one-time code sent via
+Supabase — Supabase stores only your email, user ID, and an access
+flag). No analytics, no advertising, no sale of data. Your Gemini key
+is stored only on your device, and text goes only from your browser to
+Google's Gemini API when you ask for a rewrite. Encrypted settings
+backups stay on your computer — Kindly never uploads them.
+
+Before text is sent to Gemini, Kindly automatically replaces card-like numbers that pass a checksum, US Social Security numbers, IBANs, email addresses, phone numbers, API keys and tokens, and credential patterns with placeholders. This is automatic filtering and may miss some sensitive details or replace some harmless numbers. Avoid pasting sensitive information into Kindly.
 
 ## Permission justifications (for review)
 
 - **storage** — saves your API key (optionally encrypted), tones,
-  settings, per-site toggles, and usage counts locally.
-- **Host permission `generativelanguage.googleapis.com`** — the only
-  network call the extension makes: Gemini API requests when you
-  invoke rewrite/write.
+  settings, per-site toggles, usage counts, and sign-in session
+  locally.
+- **Host permission `generativelanguage.googleapis.com`** — Gemini API
+  requests when you invoke rewrite/write, sent directly from the
+  browser with your own key.
+- **Host permission for the Supabase project URL** — email sign-in
+  (one-time code) and the access check only. Supabase stores your
+  email, user ID, account creation time, and a revoked flag — nothing
+  else.
 - **Content scripts on all URLs** — required to detect editable text
-  fields and show the floating icon. The extension is fully lazy: no UI,
+  fields and show the floating icon. The extension reads a page only when you click Generate: no UI,
   listeners, timers or messages exist until you interact with a text
   field; page text is read only when you request a rewrite/write, and
   hidden/never-run sites are hard-blocked.
