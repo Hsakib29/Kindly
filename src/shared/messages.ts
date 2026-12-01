@@ -36,6 +36,7 @@ export type ErrorCode =
   | 'NOT_ALLOWED'
   | 'NOT_SIGNED_IN'
   | 'ACCESS_REVOKED'
+  | 'ACCESS_NOT_SET_UP'
   | 'CANNOT_VERIFY_ACCESS';
 
 export interface ApiError {

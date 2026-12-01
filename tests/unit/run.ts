@@ -1126,6 +1126,148 @@ test('auth: stale cache + failed check -> CANNOT_VERIFY_ACCESS', async () => {
   assert.equal(err?.code, 'CANNOT_VERIFY_ACCESS');
 });
 
+test('auth: access check sends Bearer session token, not publishable key', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'USER_JWT_TOKEN',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  let authHeader = '';
+  let apikeyHeader = '';
+  const restore = mockFetchSeq([
+    (_url, init) => {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      authHeader = h['Authorization'] ?? '';
+      apikeyHeader = h['apikey'] ?? '';
+      return new Response('[{"revoked":false}]', { status: 200 });
+    },
+  ]);
+  await accessGateError();
+  restore();
+  assert.equal(authHeader, 'Bearer USER_JWT_TOKEN');
+  assert.notEqual(apikeyHeader, 'USER_JWT_TOKEN');
+  assert.ok(apikeyHeader.startsWith('sb_publishable_'));
+});
+
+test('auth: [{"revoked":false}] allows rewrite', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const restore = mockFetchSeq([() => new Response('[{"revoked":false}]', { status: 200 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err, null);
+});
+
+test('auth: [{"revoked":true}] returns ACCESS_REVOKED', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const restore = mockFetchSeq([() => new Response('[{"revoked":true}]', { status: 200 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err?.code, 'ACCESS_REVOKED');
+});
+
+test('auth: empty array returns ACCESS_NOT_SET_UP, not CANNOT_VERIFY_ACCESS', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const restore = mockFetchSeq([() => new Response('[]', { status: 200 })]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err?.code, 'ACCESS_NOT_SET_UP');
+});
+
+test('auth: 401 triggers one refresh and retries once', async () => {
+  const store = mockChromeStorage();
+  store['kindlySession'] = {
+    access_token: 'OLD_JWT',
+    refresh_token: 'rt',
+    expires_at: Date.now() + 3600_000,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const calls: string[] = [];
+  const restore = mockFetchSeq([
+    (url) => {
+      calls.push(url);
+      return new Response('unauthorized', { status: 401 });
+    },
+    (url) => {
+      calls.push(url);
+      return new Response(
+        JSON.stringify({ access_token: 'NEW_JWT', refresh_token: 'rt2', expires_in: 3600 }),
+        { status: 200 },
+      );
+    },
+    (url) => {
+      calls.push(url);
+      return new Response('[{"revoked":false}]', { status: 200 });
+    },
+  ]);
+  const err = await accessGateError();
+  restore();
+  assert.equal(err, null);
+  assert.equal(calls.filter((u) => u.includes('/rest/v1/')).length, 2);
+  assert.equal(calls.filter((u) => u.includes('/token?grant_type=refresh_token')).length, 1);
+  const s = store['kindlySession'] as { access_token: string };
+  assert.equal(s.access_token, 'NEW_JWT');
+});
+
+test('auth: legacy seconds expires_at is normalized on read', async () => {
+  const store = mockChromeStorage();
+  // expires_at ~1 hour in the future, stored in SECONDS (old-build bug).
+  const secondsExp = Math.floor((Date.now() + 3600_000) / 1000);
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: secondsExp,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const { getSession } = await import('../../src/background/auth');
+  const s = await getSession();
+  // Should be treated as valid: normalized ms is ~1h in the future.
+  assert.ok(s!.expires_at - Date.now() > 3500_000);
+  assert.ok(s!.expires_at - Date.now() < 3700_000);
+  // Stored value left untouched (not rewritten on read).
+  assert.equal((store['kindlySession'] as { expires_at: number }).expires_at, secondsExp);
+});
+
+test('auth: millisecond expires_at behaves the same', async () => {
+  const store = mockChromeStorage();
+  const msExp = Date.now() + 3600_000;
+  store['kindlySession'] = {
+    access_token: 'at',
+    refresh_token: 'rt',
+    expires_at: msExp,
+    email: 'a@b.com',
+    user_id: 'u1',
+  };
+  const { getSession } = await import('../../src/background/auth');
+  const s = await getSession();
+  assert.equal(s!.expires_at, msExp);
+});
+
 test('auth: signOut clears session and access cache', async () => {
   const store = mockChromeStorage();
   store['kindlySession'] = { access_token: 'a' };

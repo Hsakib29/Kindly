@@ -23,6 +23,14 @@ export interface KindlySession {
 interface AccessCache {
   revoked: boolean;
   checkedAt: number;
+  /** True when the user has no kindly_access row (not set up). */
+  missing?: boolean;
+}
+
+/** Supabase returns expires_at in Unix seconds; normalize to epoch ms. */
+function expiresAtMs(j: { expires_at?: number; expires_in?: number }): number {
+  if (j.expires_at) return j.expires_at < 1e12 ? j.expires_at * 1000 : j.expires_at;
+  return Date.now() + (j.expires_in ?? 3600) * 1000;
 }
 
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -72,7 +80,7 @@ export async function verifyCode(
   const session: KindlySession = {
     access_token: j.access_token,
     refresh_token: j.refresh_token,
-    expires_at: j.expires_at ?? Date.now() + (j.expires_in ?? 3600) * 1000,
+    expires_at: expiresAtMs(j),
     email: j.user?.email ?? email,
     user_id: j.user?.id ?? '',
   };
@@ -82,7 +90,14 @@ export async function verifyCode(
 
 export async function getSession(): Promise<KindlySession | null> {
   const s = (await chrome.storage.local.get(SESSION_KEY)) as { [SESSION_KEY]?: KindlySession };
-  return s[SESSION_KEY] ?? null;
+  const session = s[SESSION_KEY];
+  if (!session) return null;
+  // Sessions saved by older builds stored expires_at in seconds.
+  // Normalize on read; persist only when the session is saved anyway.
+  if (session.expires_at < 1e12) {
+    return { ...session, expires_at: session.expires_at * 1000 };
+  }
+  return session;
 }
 
 export async function signOut(): Promise<void> {
@@ -101,7 +116,7 @@ async function storeTokens(j: {
   const session: KindlySession = {
     access_token: j.access_token,
     refresh_token: j.refresh_token ?? prev?.refresh_token ?? '',
-    expires_at: j.expires_at ?? Date.now() + (j.expires_in ?? 3600) * 1000,
+    expires_at: expiresAtMs(j),
     email: j.user?.email ?? prev?.email ?? '',
     user_id: j.user?.id ?? prev?.user_id ?? '',
   };
@@ -129,18 +144,47 @@ export async function refreshIfNeeded(): Promise<void> {
   }
 }
 
-/** Read the kindly_access row for the current user. Null = check failed. */
-async function fetchRevoked(session: KindlySession): Promise<boolean | null> {
+interface FetchRevokedResult {
+  /** 'ok' = got rows; 'missing' = empty array; 'unauthorized' = 401; 'error' = other failure. */
+  status: 'ok' | 'missing' | 'unauthorized' | 'error';
+  revoked?: boolean;
+  httpStatus?: number;
+  body?: string;
+}
+
+/** Read the kindly_access row for the current user. */
+async function fetchRevoked(session: KindlySession): Promise<FetchRevokedResult> {
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/kindly_access?select=revoked&user_id=eq.${session.user_id}`,
       { headers: authHeaders({ Authorization: `Bearer ${session.access_token}` }) },
     );
-    if (!res.ok) return null;
-    const rows = (await res.json()) as { revoked?: boolean }[];
-    return rows[0]?.revoked === true;
+    const body = await res.text();
+    if (!res.ok) {
+      return { status: res.status === 401 ? 'unauthorized' : 'error', httpStatus: res.status, body };
+    }
+    const rows = JSON.parse(body) as { revoked?: boolean }[];
+    if (!Array.isArray(rows) || rows.length === 0) return { status: 'missing' };
+    return { status: 'ok', revoked: rows[0]?.revoked === true };
   } catch {
-    return null;
+    return { status: 'error' };
+  }
+}
+
+/** Force a token refresh regardless of expiry. True on success. */
+async function forceRefresh(): Promise<boolean> {
+  const s = await getSession();
+  if (!s?.refresh_token) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ refresh_token: s.refresh_token }),
+    });
+    if (!res.ok) return false;
+    return storeTokens((await res.json()) as Parameters<typeof storeTokens>[0]);
+  } catch {
+    return false;
   }
 }
 
@@ -162,9 +206,18 @@ export async function ensureAccess(): Promise<AccessCache | null> {
   const fresh = cache && Date.now() - cache.checkedAt < ACCESS_TTL_MS;
   if (fresh) return cache;
 
-  const revoked = await fetchRevoked(current);
-  if (revoked !== null) {
-    const next: AccessCache = { revoked, checkedAt: Date.now() };
+  let result = await fetchRevoked(current);
+  if (result.status === 'unauthorized' && (await forceRefresh())) {
+    const refreshed = await getSession();
+    if (refreshed) result = await fetchRevoked(refreshed);
+  }
+
+  if (result.status === 'ok' || result.status === 'missing') {
+    const next: AccessCache = {
+      revoked: result.status === 'ok' && result.revoked === true,
+      checkedAt: Date.now(),
+      missing: result.status === 'missing',
+    };
     await chrome.storage.local.set({ [ACCESS_KEY]: next });
     return next;
   }
@@ -191,6 +244,12 @@ export async function accessGateError(): Promise<ApiError | null> {
     return {
       code: 'CANNOT_VERIFY_ACCESS',
       message: "Kindly couldn't check your access. Try again when you're online.",
+    };
+  }
+  if (access.missing) {
+    return {
+      code: 'ACCESS_NOT_SET_UP',
+      message: "Your Kindly access isn't set up yet — contact the developer.",
     };
   }
   if (access.revoked) {

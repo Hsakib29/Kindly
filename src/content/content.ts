@@ -475,6 +475,7 @@ function showRequestError(error: ApiError) {
       );
       break;
     case 'ACCESS_REVOKED':
+    case 'ACCESS_NOT_SET_UP':
     case 'CANNOT_VERIFY_ACCESS':
       panel.showError({ code: error.code, message: detail });
       break;
