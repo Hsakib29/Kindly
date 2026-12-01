@@ -3,6 +3,22 @@
 All notable changes to Kindly are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.1] - 2026-12-02
+
+### Fixed
+
+- "Kindly couldn't check your access" after sign-in. Causes were a wrong
+  `expires_at` unit that triggered a token refresh on every check, a
+  missing read permission on the access table, and an empty access row
+  being treated as approved.
+
+### Changed
+
+- A user with no access row now sees "Your Kindly access isn't set up
+  yet" and is not approved.
+
+> v0.2.0 is superseded by this release. Install v0.2.1.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

@@ -1,4 +1,4 @@
-# Kindly v0.2.0
+# Kindly v0.2.1
 
 ## What's new
 
@@ -24,7 +24,7 @@ your email to continue.
 
 ## Install
 
-1. Download `kindly-v0.2.0.zip` and extract it.
+1. Download `kindly-v0.2.1.zip` and extract it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder.
 
