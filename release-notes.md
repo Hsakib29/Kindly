@@ -37,4 +37,8 @@ its local storage.
 ## Requirements
 
 - A free Gemini API key from https://aistudio.google.com
-- Sign-in is by email code. Access must be approved by the developer.
+- Sign-in is by email code and requires an email approved by the
+  developer. If your account is revoked, access is removed on the next
+  access check.
+- If you see "Your Kindly access isn't set up yet," contact the
+  developer at hsakibraven@gmail.com.
